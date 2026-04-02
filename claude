@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""claude -- chat with a local ollama model, optionally grounding on a PDF."""
+
+import argparse
+import sys
+import os
+
+try:
+    import ollama
+except ImportError:
+    sys.exit("Error: ollama package not installed. Run: pip install ollama")
+
+
+def load_pdf_text(path: str) -> str:
+    try:
+        from pypdf import PdfReader
+    except ImportError:
+        sys.exit("Error: pypdf not installed. Run: pip install pypdf")
+
+    reader = PdfReader(path)
+    pages = [page.extract_text() or "" for page in reader.pages]
+    return "\n\n".join(pages)
+
+
+def build_system_prompt(pdf_path: str | None) -> str:
+    base = (
+        "You are a compassionate assistant specializing in Asian American mental health. "
+        "Answer questions thoughtfully, acknowledging cultural context and reducing stigma."
+    )
+    if pdf_path:
+        text = load_pdf_text(pdf_path)
+        return f"{base}\n\nReference document:\n{text}"
+    return base
+
+
+def chat(model: str, pdf_path: str | None) -> None:
+    system = build_system_prompt(pdf_path)
+    history: list[dict] = []
+
+    print(f"Model : {model}")
+    if pdf_path:
+        print(f"PDF   : {pdf_path}")
+    print("Type 'exit' or Ctrl-C to quit.\n")
+
+    while True:
+        try:
+            user_input = input("You: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            break
+
+        if user_input.lower() in {"exit", "quit"}:
+            break
+        if not user_input:
+            continue
+
+        history.append({"role": "user", "content": user_input})
+
+        try:
+            response = ollama.chat(
+                model=model,
+                messages=[{"role": "system", "content": system}] + history,
+            )
+        except ollama.ResponseError as exc:
+            print(f"Error: {exc}\nMake sure the model is pulled: ollama pull {model}")
+            continue
+
+        reply = response["message"]["content"]
+        history.append({"role": "assistant", "content": reply})
+        print(f"\nAssistant: {reply}\n")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        prog="claude",
+        description="Chat with a local ollama model about Asian American mental health.",
+    )
+    parser.add_argument("--model", default="gemma4", help="Ollama model to use (default: gemma4)")
+    parser.add_argument("--pdf", metavar="FILE", help="Optional PDF to use as context")
+    args = parser.parse_args()
+
+    if args.pdf and not os.path.isfile(args.pdf):
+        sys.exit(f"Error: PDF file not found: {args.pdf}")
+
+    chat(model=args.model, pdf_path=args.pdf)
+
+
+if __name__ == "__main__":
+    main()
